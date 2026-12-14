@@ -1,5 +1,6 @@
 import matplotlib.pyplot as plt
 import numpy as np
+from scipy.interpolate import CubicSpline
 
 class Car:
     #Initilaiyation
@@ -47,10 +48,11 @@ class Car:
         
         self.vel += self.acc * dt
         self.pos += self.vel * dt
-    
-    def wallcheck(self,R_inner, R_outer):
-        dist = np.linalg.norm(self.pos)
-        if dist < R_inner or dist > R_outer:
+
+    #changed to use center and width (E)
+    def wallcheck(self, center, width):
+        dist = np.min(np.linalg.norm(center-self.pos, axis=1))
+        if dist > (width / 2.0):
             return True
         else:
             return False
@@ -58,26 +60,45 @@ class Car:
 
 
 # --- TEST ---
+# Above this, I only changed wallcheck
+# This is where I'm starting to add, prev is untouched (Erik):
+# Doing a custom track using splines, 12 points, 3rd order poly, closed loop, 100 points between each
+# (13 actually, first and last has to be the same:)
+points = np.array([(0, 0), (60, 0), (110, 10), (120, 50), (90, 70), (60, 55),
+                   (35, 75), (50, 110), (10, 125), (-35, 100), (-45, 40), (-30, 8), (0, 0)])
+width = 15.0
+# the distance between points:
+s = np.linalg.norm(np.diff(points, axis=0), axis=1)
+total_s = np.concatenate(([0.0], np.cumsum(s)))
 
-# test Curve
-R_center = 50.0  
-width = 15.0     
-R_inner = R_center - (width / 2)
-R_outer = R_center + (width / 2)
+# both x and y included in the spline, bc_type='periodic' to make it a closed loop
+spline = CubicSpline(total_s, points, bc_type='periodic')
+# getting the 1200 points along the spline, 100 between each of the 12 segments
+s_fine = np.linspace(0, total_s[-1], 1200)
+center = spline(s_fine)
 
+# the direction is the tangent (first derivative) of the spline, normalized
+tangent = spline(s_fine, 1)
+tangent /= np.linalg.norm(tangent, axis=1, keepdims=True) #make sure dims work
 
-theta = np.linspace(0, np.pi, 100)
-center_x = R_center * np.cos(theta)
-center_y = R_center * np.sin(theta)
-inner_x = R_inner * np.cos(theta)
-inner_y = R_inner * np.sin(theta)
-outer_x = R_outer * np.cos(theta)
-outer_y = R_outer * np.sin(theta)
+#getting the normal vector to the left of the tangent
+normal = np.empty_like(tangent)
+normal[:, 0] = -tangent[:, 1]
+normal[:, 1] = tangent[:, 0]
 
+# getting the sides
+left_wall = center + (normal * (width / 2.0))
+right_wall = center - (normal * (width / 2.0))
 
-my_car = Car(pos=(R_center, 0.0), vel=(0.0, 15.0))
-ideal_car = Car(pos=(R_center, 0.0), vel=(0.0, 15.0))
+#starting pos and v:
+start_pos = center[0]
+start_vel = tangent[0] * 15.0 
+
+#just changing the given values:
+my_car = Car(pos=start_pos, vel=start_vel)
+ideal_car = Car(pos=start_pos, vel=start_vel)
 ideal_car.mu = 100000.0 
+#only changes below this are to the R-s and positions in the update and plotting
 
 history_x, history_y = [], []
 id_history_x, id_history_y = [], []
@@ -91,8 +112,8 @@ while t < 10.0:
 
     
 
-    my_car.update(dt, a_lon=gas, a_lat=steer, iswall=my_car.wallcheck(R_inner, R_outer))
-    ideal_car.update(dt, a_lon=gas, a_lat=steer,iswall=ideal_car.wallcheck(R_inner, R_outer) )
+    my_car.update(dt, a_lon=gas, a_lat=steer, iswall=my_car.wallcheck(center, width))
+    ideal_car.update(dt, a_lon=gas, a_lat=steer,iswall=ideal_car.wallcheck(center, width) )
     
     history_x.append(my_car.pos[0])
     history_y.append(my_car.pos[1])
@@ -103,9 +124,9 @@ while t < 10.0:
 
 plt.plot(id_history_x, id_history_y, label="Ideal Car (No slipping)", color="blue", linestyle="--")
 plt.plot(history_x, history_y, label="Real Car (Sliding outwards)", color="yellow")
-plt.plot(outer_x, outer_y, color="black", linewidth=2, label="Outer")
-plt.plot(inner_x, inner_y, color="black", linewidth=2, label="Inner Wall")
-plt.plot(center_x, center_y, color="gray", linestyle="--", label="Middle line")
+plt.plot(right_wall[:, 0], right_wall[:, 1], color="black", linewidth=2, label="Outer")
+plt.plot(left_wall[:, 0], left_wall[:, 1], color="black", linewidth=2, label="Inner Wall")
+plt.plot(center[:, 0], center[:, 1], color="gray", linestyle="--", label="Middle line")
 plt.xlabel("X Position (m)")
 plt.ylabel("Y Position (m)")
 plt.title("Real and Ideal car")
